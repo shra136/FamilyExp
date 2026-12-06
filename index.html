@@ -1,0 +1,133 @@
+Family Daily Expenses Page
+A single HTML page that reads a published Google Sheet and shows daily totals, a monthly total, and every expense. Free to host, view-only for family.
+Step 1: Set up the Google Sheet
+1.  Create a new Google Sheet.
+2.  In row 1, type these headers in columns A to D: Date, Category, Description, Amount.
+3.  Enter dates as YYYY-MM-DD, for example 2026-12-06. Amount is a plain number, no currency symbol.
+4.  Go to File, then Share, then Publish to web. Choose the sheet tab, choose Comma-separated values (.csv), and click Publish.
+5.  Copy the link it gives you. You will paste it into the page below.
+Step 2: The HTML page
+Save this as a file named index.html. Replace the text YOUR_PUBLISHED_CSV_LINK_HERE with the link you copied.
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Family Daily Expenses</title>
+<style>
+  body { font-family: Arial, sans-serif; margin: 0; background: #f4f6f8; color: #222; }
+  header { background: #2d6a4f; color: #fff; padding: 16px; text-align: center; }
+  main { max-width: 800px; margin: 0 auto; padding: 16px; }
+  .card { background: #fff; border-radius: 8px; padding: 16px; margin-bottom: 16px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
+  .total { font-size: 28px; font-weight: bold; color: #2d6a4f; }
+  select { padding: 8px; font-size: 16px; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 8px; border-bottom: 1px solid #eee; }
+  th { background: #f0f0f0; }
+  td.amt, th.amt { text-align: right; }
+  .daytotal { font-weight: bold; background: #e9f5ee; }
+  #status { text-align: center; color: #666; padding: 8px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Family Daily Expenses</h1>
+  <div id="updated"></div>
+</header>
+<main>
+  <div class="card">
+    <label for="month">Month: </label>
+    <select id="month"></select>
+    <p>Monthly total</p>
+    <div class="total" id="monthTotal">0</div>
+  </div>
+  <div class="card">
+    <h2>Day by day</h2>
+    <div id="status">Loading...</div>
+    <table id="table" style="display:none">
+      <thead><tr><th>Date</th><th>Category</th><th>Description</th><th class="amt">Amount</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+  </div>
+</main>
+<script>
+const CSV_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vS58GOAUifTZt3lxI9EuUMMv4w4GruFXbJPXstUppUDku3SlTSJba7srDJmgcX1KXriurZAdupHoRyh/pubhtml?gid=0&single=true";
+let data = [];
+
+function parseCSV(text) {
+  const rows = []; let row = [], cell = "", inQ = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (inQ) {
+      if (c === '"' && text[i+1] === '"') { cell += '"'; i++; }
+      else if (c === '"') inQ = false;
+      else cell += c;
+    } else if (c === '"') inQ = true;
+    else if (c === ',') { row.push(cell); cell = ""; }
+    else if (c === '\n') { row.push(cell); rows.push(row); row = []; cell = ""; }
+    else if (c !== '\r') cell += c;
+  }
+  if (cell || row.length) { row.push(cell); rows.push(row); }
+  return rows;
+}
+
+function fmt(n) { return n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+
+function render() {
+  const month = document.getElementById("month").value;
+  const list = data.filter(d => d.date.startsWith(month));
+  const total = list.reduce((s, d) => s + d.amount, 0);
+  document.getElementById("monthTotal").textContent = fmt(total);
+  const byDay = {};
+  list.forEach(d => { (byDay[d.date] = byDay[d.date] || []).push(d); });
+  const days = Object.keys(byDay).sort().reverse();
+  const tbody = document.getElementById("rows");
+  tbody.innerHTML = "";
+  days.forEach(day => {
+    const dayTotal = byDay[day].reduce((s, d) => s + d.amount, 0);
+    const h = document.createElement("tr");
+    h.className = "daytotal";
+    h.innerHTML = `<td colspan="3">${day}</td><td class="amt">${fmt(dayTotal)}</td>`;
+    tbody.appendChild(h);
+    byDay[day].forEach(d => {
+      const r = document.createElement("tr");
+      r.innerHTML = `<td></td><td>${d.category}</td><td>${d.desc}</td><td class="amt">${fmt(d.amount)}</td>`;
+      tbody.appendChild(r);
+    });
+  });
+  document.getElementById("table").style.display = days.length ? "table" : "none";
+  document.getElementById("status").textContent = days.length ? "" : "No expenses for this month.";
+}
+
+async function load() {
+  try {
+    const res = await fetch(CSV_URL + (CSV_URL.includes("?") ? "&" : "?") + "t=" + Date.now());
+    const rows = parseCSV(await res.text()).slice(1);
+    data = rows.filter(r => r[0] && r[3]).map(r => ({
+      date: r[0].trim(), category: r[1] || "", desc: r[2] || "",
+      amount: parseFloat(r[3].replace(/[^0-9.\-]/g, "")) || 0
+    }));
+    const months = [...new Set(data.map(d => d.date.slice(0, 7)))].sort().reverse();
+    const sel = document.getElementById("month");
+    const prev = sel.value;
+    sel.innerHTML = months.map(m => `<option value="${m}">${m}</option>`).join("");
+    if (months.includes(prev)) sel.value = prev;
+    sel.onchange = render;
+    document.getElementById("updated").textContent = "Last refreshed: " + new Date().toLocaleString();
+    render();
+  } catch (e) {
+    document.getElementById("status").textContent = "Could not load data. Check the sheet link.";
+  }
+}
+load();
+setInterval(load, 60000);
+</script>
+</body>
+</html>
+Step 3: Put it online for free
+1.  Go to netlify.com and sign up for a free account.
+2.  Open the Sites page and drag your index.html file onto the drop area.
+3.  Netlify gives you a public link. Share that link with your family.
+Alternatively, use GitHub Pages: create a free repository, upload index.html, and turn on Pages in the settings.
+How it works day to day
+You just add a new row in the Google Sheet each time you spend. The page refreshes itself every minute, so family always sees the latest data. Google can take a few minutes to update the published sheet.
